@@ -18,6 +18,7 @@ COPY src/ src/
 RUN dotnet publish src/Msmo.Api/Msmo.Api.csproj -c Release -o /app/publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
+LABEL org.opencontainers.image.source="https://github.com/ahmed-Basal/msmo"
 WORKDIR /app
 COPY --from=build /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080
