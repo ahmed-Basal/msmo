@@ -1,0 +1,142 @@
+using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.IdentityModel.Tokens;
+using Msmo.Api.Middleware;
+using Msmo.Modules.Bookings;
+using Msmo.Modules.Chat;
+using Msmo.Modules.Dictionary;
+using Msmo.Modules.Doctors;
+using Msmo.Modules.Identity;
+using Msmo.Modules.Notifications;
+using Msmo.Modules.Translation;
+using Msmo.Shared;
+using Scalar.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddOpenApi();
+builder.Services.AddSignalR();
+
+builder.Services.AddMsmoShared(builder.Configuration);
+builder.Services.AddIdentityModule(builder.Configuration);
+builder.Services.AddDoctorsModule(builder.Configuration);
+builder.Services.AddBookingsModule(builder.Configuration);
+builder.Services.AddChatModule(builder.Configuration);
+builder.Services.AddDictionaryModule(builder.Configuration);
+builder.Services.AddTranslationModule(builder.Configuration);
+builder.Services.AddNotificationsModule(builder.Configuration);
+
+var jwtSection = builder.Configuration.GetSection("Jwt");
+var signingKey = jwtSection["SigningKey"] ?? "CHANGE_ME_TO_A_SECURE_32_PLUS_CHAR_SECRET_KEY";
+var issuer = jwtSection["Issuer"] ?? "Masmo.Api";
+var audience = jwtSection["Audience"] ?? "Masmo.Clients";
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = issuer,
+            ValidAudience = audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/chat"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            }
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+var otpLimit = builder.Configuration.GetValue<int?>("RateLimiting:OtpPermitLimit") ?? 10;
+var otpWindow = builder.Configuration.GetValue<int?>("RateLimiting:OtpWindowMinutes") ?? 15;
+var aiLimit = builder.Configuration.GetValue<int?>("RateLimiting:AiPermitLimit") ?? 30;
+var aiWindow = builder.Configuration.GetValue<int?>("RateLimiting:AiWindowMinutes") ?? 1;
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.AddFixedWindowLimiter("otp", opt =>
+    {
+        opt.PermitLimit = otpLimit;
+        opt.Window = TimeSpan.FromMinutes(otpWindow);
+        opt.QueueLimit = 0;
+    });
+
+    options.AddFixedWindowLimiter("ai", opt =>
+    {
+        opt.PermitLimit = aiLimit;
+        opt.Window = TimeSpan.FromMinutes(aiWindow);
+        opt.QueueLimit = 2;
+    });
+});
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference(options =>
+    {
+        options.Title = "Masmo (مسموع) API";
+    });
+}
+
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "Masmo.Api" }))
+    .WithTags("Health")
+    .AllowAnonymous();
+
+app.MapIdentityEndpoints();
+app.MapDoctorsEndpoints();
+app.MapBookingsEndpoints();
+app.MapChatEndpoints();
+app.MapDictionaryEndpoints();
+app.MapTranslationEndpoints();
+app.MapNotificationsEndpoints();
+
+var isInMemory = string.Equals(
+    app.Configuration["Database:Provider"],
+    "InMemory",
+    StringComparison.OrdinalIgnoreCase);
+
+if (isInMemory)
+{
+    await app.Services.EnsureIdentityDatabaseAsync(true);
+    await app.Services.EnsureDoctorsDatabaseAsync(true);
+    await app.Services.EnsureBookingsDatabaseAsync(true);
+    await app.Services.EnsureChatDatabaseAsync(true);
+    await app.Services.EnsureDictionaryDatabaseAsync(true);
+    await app.Services.EnsureTranslationDatabaseAsync(true);
+    await app.Services.EnsureNotificationsDatabaseAsync(true);
+}
+
+app.Run();
+
+public partial class Program;

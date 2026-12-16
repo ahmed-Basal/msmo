@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Msmo.Api/Msmo.Api.csproj" />
+  </Folder>
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/Msmo.Shared/Msmo.Shared.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Msmo.Modules.Bookings/Msmo.Modules.Bookings.csproj" />
+    <Project Path="src/Modules/Msmo.Modules.Chat/Msmo.Modules.Chat.csproj" />
+    <Project Path="src/Modules/Msmo.Modules.Dictionary/Msmo.Modules.Dictionary.csproj" />
+    <Project Path="src/Modules/Msmo.Modules.Doctors/Msmo.Modules.Doctors.csproj" />
+    <Project Path="src/Modules/Msmo.Modules.Identity/Msmo.Modules.Identity.csproj" />
+    <Project Path="src/Modules/Msmo.Modules.Notifications/Msmo.Modules.Notifications.csproj" />
+    <Project Path="src/Modules/Msmo.Modules.Translation/Msmo.Modules.Translation.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Msmo.IntegrationTests/Msmo.IntegrationTests.csproj" />
+    <Project Path="tests/Msmo.UnitTests/Msmo.UnitTests.csproj" />
+  </Folder>
+</Solution>

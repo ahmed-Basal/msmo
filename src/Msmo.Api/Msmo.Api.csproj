@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Scalar.AspNetCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BuildingBlocks\Msmo.Shared\Msmo.Shared.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Identity\Msmo.Modules.Identity.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Doctors\Msmo.Modules.Doctors.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Bookings\Msmo.Modules.Bookings.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Chat\Msmo.Modules.Chat.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Dictionary\Msmo.Modules.Dictionary.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Translation\Msmo.Modules.Translation.csproj" />
+    <ProjectReference Include="..\Modules\Msmo.Modules.Notifications\Msmo.Modules.Notifications.csproj" />
+  </ItemGroup>
+</Project>
