@@ -2,6 +2,9 @@
 
 Arabic Sign-Language & Speech Therapy Platform Backend built with **.NET 11 (`net11.0`)**, **Modular Monolith + Vertical Slices**, **PostgreSQL** (7 isolated schemas), **SignalR**, **Brevo Email OTP (10-min TTL)**, **Firebase FCM**, **Cloudinary**, and **Python AI Proxy**.
 
+- **Live Public Scalar API UI**: https://msmo-api-production.up.railway.app/scalar/v1
+- **OpenAPI Spec**: https://msmo-api-production.up.railway.app/openapi/v1.json
+
 ## Architecture
 
 - **Host**: `src/Msmo.Api` (Minimal APIs, JWT Bearer + SignalR token support, Rate Limiting, Global ProblemDetails handler, Scalar OpenAPI UI)
