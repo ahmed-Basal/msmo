@@ -34,7 +34,7 @@ Arabic Sign-Language & Speech Therapy Platform Backend built with **.NET 11 (`ne
    ```powershell
    dotnet run --project src/Msmo.Api
    ```
-   Open Scalar API docs in Development at `/scalar/v1`.
+   Open Scalar API docs in Development at `/scalar/v1` or see [docs/API.md](docs/API.md) for the full endpoint & SignalR reference.
 
 4. **Run Unit & Integration Tests**:
    ```powershell

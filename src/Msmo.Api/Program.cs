@@ -31,7 +31,16 @@ builder.Services.AddTranslationModule(builder.Configuration);
 builder.Services.AddNotificationsModule(builder.Configuration);
 
 var jwtSection = builder.Configuration.GetSection("Jwt");
-var signingKey = jwtSection["SigningKey"] ?? "CHANGE_ME_TO_A_SECURE_32_PLUS_CHAR_SECRET_KEY";
+var signingKey = jwtSection["SigningKey"];
+if (!builder.Environment.IsDevelopment() &&
+    (string.IsNullOrWhiteSpace(signingKey) ||
+     signingKey.StartsWith("CHANGE_ME", StringComparison.Ordinal) ||
+     signingKey.Length < 32))
+{
+    throw new InvalidOperationException(
+        "Jwt:SigningKey must be configured with a secure 32+ character secret outside Development.");
+}
+signingKey ??= "DEV_ONLY_FALLBACK_KEY_32_CHARS_MINIMUM_LENGTH";
 var issuer = jwtSection["Issuer"] ?? "Masmo.Api";
 var audience = jwtSection["Audience"] ?? "Masmo.Clients";
 
@@ -125,16 +134,17 @@ var isInMemory = string.Equals(
     app.Configuration["Database:Provider"],
     "InMemory",
     StringComparison.OrdinalIgnoreCase);
+var migrateOnStartup = app.Configuration.GetValue<bool>("Database:MigrateOnStartup");
 
-if (isInMemory)
+if (isInMemory || migrateOnStartup)
 {
-    await app.Services.EnsureIdentityDatabaseAsync(true);
-    await app.Services.EnsureDoctorsDatabaseAsync(true);
-    await app.Services.EnsureBookingsDatabaseAsync(true);
-    await app.Services.EnsureChatDatabaseAsync(true);
-    await app.Services.EnsureDictionaryDatabaseAsync(true);
-    await app.Services.EnsureTranslationDatabaseAsync(true);
-    await app.Services.EnsureNotificationsDatabaseAsync(true);
+    await app.Services.EnsureIdentityDatabaseAsync(isInMemory);
+    await app.Services.EnsureDoctorsDatabaseAsync(isInMemory);
+    await app.Services.EnsureBookingsDatabaseAsync(isInMemory);
+    await app.Services.EnsureChatDatabaseAsync(isInMemory);
+    await app.Services.EnsureDictionaryDatabaseAsync(isInMemory);
+    await app.Services.EnsureTranslationDatabaseAsync(isInMemory);
+    await app.Services.EnsureNotificationsDatabaseAsync(isInMemory);
 }
 
 app.Run();

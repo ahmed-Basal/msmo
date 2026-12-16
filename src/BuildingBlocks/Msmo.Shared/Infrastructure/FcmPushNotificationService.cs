@@ -40,18 +40,18 @@ public sealed class FcmPushNotificationService(
             return;
         }
 
-        var message = new MulticastMessage
+        var messages = fcmTokens.Select(token => new Message
         {
-            Tokens = fcmTokens.ToList(),
+            Token = token,
             Notification = new Notification
             {
                 Title = payload.Title,
                 Body = payload.Body
             },
             Data = payload.Data?.ToDictionary(k => k.Key, v => v.Value)
-        };
+        }).ToList();
 
-        var response = await messaging.SendEachForMulticastAsync(message, ct);
+        var response = await messaging.SendEachAsync(messages, ct);
         if (response.FailureCount > 0)
         {
             logger.LogWarning(
@@ -77,8 +77,8 @@ public sealed class FcmPushNotificationService(
                 else
                 {
                     GoogleCredential credential = !string.IsNullOrWhiteSpace(opts.CredentialsJson)
-                        ? GoogleCredential.FromJson(opts.CredentialsJson)
-                        : GoogleCredential.FromFile(opts.CredentialsPath);
+                        ? CredentialFactory.FromJson<ServiceAccountCredential>(opts.CredentialsJson).ToGoogleCredential()
+                        : CredentialFactory.FromFile<ServiceAccountCredential>(opts.CredentialsPath).ToGoogleCredential();
 
                     _app = FirebaseApp.Create(new AppOptions { Credential = credential });
                 }
