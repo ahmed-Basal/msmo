@@ -1,8 +1,10 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
 using Msmo.Api.Middleware;
 using Msmo.Modules.Bookings;
 using Msmo.Modules.Chat;
@@ -16,9 +18,42 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: true));
+});
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi("v1", options =>
+{
+    options.AddDocumentTransformer((document, _, _) =>
+    {
+        document.Info.Title = "Masmo (مسموع) API";
+        document.Info.Version = "v1";
+        document.Info.Description =
+            "Arabic Sign-Language & Speech Therapy Platform Backend (.NET 11 Modular Monolith).\n" +
+            "- Auth: Email-only + 6-digit 10-minute OTP via Brevo (no SMS/phone auth).\n" +
+            "- Roles: Patient | Doctor.\n" +
+            "- Bookings: CashAtClinic with PostgreSQL double-booking prevention.\n" +
+            "- Real-Time Chat: SignalR /hubs/chat (?access_token=<jwt>).";
+
+        document.Components ??= new OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            Description = "Enter your JWT access token obtained from /api/auth/login or /api/auth/otp/verify."
+        };
+        document.Security ??= [];
+        document.Security.Add(new OpenApiSecurityRequirement
+        {
+            [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+        });
+        return Task.CompletedTask;
+    });
+});
 builder.Services.AddSignalR();
 
 builder.Services.AddMsmoShared(builder.Configuration);
@@ -105,13 +140,20 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
+var openApiEnabled = app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("OpenApi:Enabled");
+if (openApiEnabled)
 {
     app.MapOpenApi();
     app.MapScalarApiReference(options =>
     {
-        options.Title = "Masmo (مسموع) API";
+        options
+            .WithTitle("Masmo (مسموع) API")
+            .WithTheme(ScalarTheme.DeepSpace)
+            .WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
     });
+    app.MapGet("/", () => Results.Redirect("/scalar/v1"))
+        .ExcludeFromDescription()
+        .AllowAnonymous();
 }
 
 app.UseRateLimiter();

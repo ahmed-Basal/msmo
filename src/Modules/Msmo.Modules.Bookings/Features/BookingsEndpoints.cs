@@ -257,7 +257,7 @@ public static class BookingsEndpoints
 
     private static async Task<IResult> CancelBookingAsync(
         Guid bookingId,
-        CancelBookingRequest? request,
+        [Microsoft.AspNetCore.Mvc.FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CancelBookingRequest? request,
         ICurrentUser currentUser,
         BookingsDbContext db,
         IUserLookupContract userLookup,
@@ -303,6 +303,9 @@ public static class BookingsEndpoints
         var now = DateTime.UtcNow;
         var targetYear = year ?? now.Year;
         var targetMonth = month ?? now.Month;
+
+        if (targetYear is < 2000 or > 2100 || targetMonth is < 1 or > 12)
+            return Error.Validation("INVALID_DATE_RANGE", "السنة أو الشهر غير صالحين.").ToProblem();
 
         var start = new DateTimeOffset(new DateTime(targetYear, targetMonth, 1, 0, 0, 0, DateTimeKind.Utc), TimeSpan.Zero);
         var end = start.AddMonths(1);

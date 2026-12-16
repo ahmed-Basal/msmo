@@ -11,6 +11,98 @@ public sealed class EndToEndFlowTests(MsmoWebAppFactory factory) : IClassFixture
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task ScalarAndOpenApi_ReturnsValidSpecAndUi()
+    {
+        var client = factory.CreateClient();
+
+        var specRes = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, specRes.StatusCode);
+
+        var spec = await specRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        Assert.Equal("Masmo (مسموع) API", spec.GetProperty("info").GetProperty("title").GetString());
+
+        var paths = spec.GetProperty("paths");
+        Assert.True(paths.TryGetProperty("/api/auth/register/patient", out _));
+        Assert.True(paths.TryGetProperty("/api/auth/otp/verify", out _));
+        Assert.True(paths.TryGetProperty("/api/doctors", out _));
+        Assert.True(paths.TryGetProperty("/api/bookings", out _));
+        Assert.True(paths.TryGetProperty("/api/chats", out _));
+        Assert.True(paths.TryGetProperty("/api/dictionary/categories", out _));
+        Assert.True(paths.TryGetProperty("/api/translations/text-to-sign", out _));
+        Assert.True(paths.TryGetProperty("/api/notifications", out _));
+
+        var schemes = spec.GetProperty("components").GetProperty("securitySchemes");
+        Assert.True(schemes.TryGetProperty("Bearer", out _));
+
+        var scalarRes = await client.GetAsync("/scalar/v1");
+        Assert.Equal(HttpStatusCode.OK, scalarRes.StatusCode);
+        var html = await scalarRes.Content.ReadAsStringAsync();
+        Assert.Contains("Masmo", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RoleBasedAccessControl_EnforcesPatientAndDoctorBoundaries()
+    {
+        var client = factory.CreateClient();
+
+        // Unauthenticated -> 401
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/profile/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/doctors")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/bookings/my")).StatusCode);
+
+        // Register & verify Patient 1
+        var p1Email = $"rbac_p1_{Guid.NewGuid():N}@masmo.app";
+        var (p1Token, _) = await RegisterAndVerifyPatientAsync(client, p1Email, "مريض ١");
+
+        // Register & verify Patient 2
+        var p2Email = $"rbac_p2_{Guid.NewGuid():N}@masmo.app";
+        var (_, p2Id) = await RegisterAndVerifyPatientAsync(client, p2Email, "مريض ٢");
+
+        // Register & verify Doctor
+        var docEmail = $"rbac_doc_{Guid.NewGuid():N}@masmo.app";
+        var (docToken, _) = await RegisterAndVerifyDoctorAsync(client, docEmail, "د. رانيا");
+
+        var patientClient = factory.CreateClient();
+        patientClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", p1Token);
+
+        var doctorClient = factory.CreateClient();
+        doctorClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", docToken);
+
+        // Patient calling Doctor-only endpoints -> 403 Forbidden
+        Assert.Equal(HttpStatusCode.Forbidden, (await doctorForbiddenCheck(patientClient)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await patientClient.GetAsync("/api/bookings/doctor")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await patientClient.GetAsync("/api/bookings/doctor/calendar")).StatusCode);
+
+        // Doctor calling Patient-only endpoints -> 403 Forbidden
+        Assert.Equal(HttpStatusCode.Forbidden, (await doctorClient.GetAsync("/api/bookings/my")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await doctorClient.PostAsJsonAsync("/api/bookings", new
+        {
+            doctorId = Guid.NewGuid(),
+            scheduledAt = DateTimeOffset.UtcNow.AddDays(1),
+            complaint = "اختبار"
+        })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await doctorClient.PostAsJsonAsync("/api/translations/text-to-sign", new { text = "مرحبا" })).StatusCode);
+
+        // Same-role chat (Patient -> Patient) -> 400 INVALID_PEER_ROLE
+        var sameRoleChat = await patientClient.PostAsync($"/api/chats/with/{p2Id}", null);
+        Assert.Equal(HttpStatusCode.BadRequest, sameRoleChat.StatusCode);
+
+        // Invalid calendar month -> 400 INVALID_DATE_RANGE
+        var badCal = await doctorClient.GetAsync("/api/bookings/doctor/calendar?year=2026&month=13");
+        Assert.Equal(HttpStatusCode.BadRequest, badCal.StatusCode);
+
+        static Task<HttpResponseMessage> doctorForbiddenCheck(HttpClient c) =>
+            c.PutAsJsonAsync("/api/doctors/me", new
+            {
+                displayName = "غير مصرح",
+                title = "Specialist",
+                specialty = "تخاطب",
+                consultationFee = 200m,
+                isAcceptingBookings = true
+            });
+    }
+
+    [Fact]
     public async Task FullMasmoBackendFlow_EmailOnlyAuth_Bookings_Chat_Dictionary_Translation_Notifications()
     {
         var client = factory.CreateClient();
@@ -57,33 +149,30 @@ public sealed class EndToEndFlowTests(MsmoWebAppFactory factory) : IClassFixture
         var refreshRes = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = patientRefresh });
         Assert.Equal(HttpStatusCode.OK, refreshRes.StatusCode);
 
+        // Passwordless Email OTP Login ("دخول بكود")
+        var reqLoginOtp = await client.PostAsJsonAsync("/api/auth/otp/request", new { email = patientEmail, purpose = "Login" });
+        Assert.Equal(HttpStatusCode.Accepted, reqLoginOtp.StatusCode);
+        var loginOtp = factory.EmailCapture.GetLastOtpFor(patientEmail);
+        var verifyLoginOtp = await client.PostAsJsonAsync("/api/auth/otp/verify", new { email = patientEmail, code = loginOtp, purpose = "Login" });
+        Assert.Equal(HttpStatusCode.OK, verifyLoginOtp.StatusCode);
+
+        // Password Reset via 10-min OTP
+        var reqResetOtp = await client.PostAsJsonAsync("/api/auth/otp/request", new { email = patientEmail, purpose = "PasswordReset" });
+        Assert.Equal(HttpStatusCode.Accepted, reqResetOtp.StatusCode);
+        var resetOtp = factory.EmailCapture.GetLastOtpFor(patientEmail);
+        var resetRes = await client.PostAsJsonAsync("/api/auth/password/reset", new
+        {
+            email = patientEmail,
+            code = resetOtp,
+            newPassword = "NewPassword123!"
+        });
+        Assert.Equal(HttpStatusCode.OK, resetRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/login", new { email = patientEmail, password = "Password123!" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/login", new { email = patientEmail, password = "NewPassword123!" })).StatusCode);
+
         // 3. Register Doctor + Verify Email OTP
         var doctorEmail = $"doctor_{Guid.NewGuid():N}@masmo.app";
-        var regDoctorRes = await client.PostAsJsonAsync("/api/auth/register/doctor", new
-        {
-            fullName = "د. آسر السيد",
-            email = doctorEmail,
-            password = "Password123!",
-            specialty = "استشاري أمراض التخاطب",
-            title = "Consultant",
-            clinicAddress = "المنصورة، ميدان المحطة",
-            clinicHoursSummary = "السبت للخميس ٤ إلى ٩ م",
-            clinicPhone = "01114565288",
-            consultationFee = 430m
-        });
-        Assert.Equal(HttpStatusCode.Accepted, regDoctorRes.StatusCode);
-
-        var doctorOtp = factory.EmailCapture.GetLastOtpFor(doctorEmail);
-        var verifyDoctorRes = await client.PostAsJsonAsync("/api/auth/otp/verify", new
-        {
-            email = doctorEmail,
-            code = doctorOtp,
-            purpose = 1
-        });
-        Assert.Equal(HttpStatusCode.OK, verifyDoctorRes.StatusCode);
-        var doctorAuth = await verifyDoctorRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
-        var doctorToken = doctorAuth.GetProperty("accessToken").GetString()!;
-        var doctorId = doctorAuth.GetProperty("user").GetProperty("id").GetGuid();
+        var (doctorToken, doctorId) = await RegisterAndVerifyDoctorAsync(client, doctorEmail, "د. آسر السيد");
 
         // 4. Patient searches Doctors & checks Slots
         var patientClient = factory.CreateClient();
@@ -94,7 +183,6 @@ public sealed class EndToEndFlowTests(MsmoWebAppFactory factory) : IClassFixture
         var doctorsJson = await doctorsRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
         Assert.True(doctorsJson.GetProperty("total").GetInt32() >= 1);
 
-        // Find next Monday (default schedule is Sat-Thu 16:00-21:00)
         var targetDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
         while (targetDate.DayOfWeek == DayOfWeek.Friday)
             targetDate = targetDate.AddDays(1);
@@ -138,11 +226,26 @@ public sealed class EndToEndFlowTests(MsmoWebAppFactory factory) : IClassFixture
         var calJson = await calRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
         Assert.NotEmpty(calJson.GetProperty("days").EnumerateArray());
 
-        // Patient received in-app notification for BookingAccepted
+        // Cancel with empty body -> 200 OK, and slot becomes bookable again
+        var cancelRes = await patientClient.PostAsync($"/api/bookings/{bookingId}/cancel", null);
+        Assert.Equal(HttpStatusCode.OK, cancelRes.StatusCode);
+        var rebookRes = await patientClient.PostAsJsonAsync("/api/bookings", new
+        {
+            doctorId,
+            scheduledAt = firstSlot,
+            complaint = "إعادة حجز بعد الإلغاء"
+        });
+        Assert.Equal(HttpStatusCode.Created, rebookRes.StatusCode);
+
+        // Patient received in-app notification for BookingAccepted & BookingCancelled
         var notifsRes = await patientClient.GetAsync("/api/notifications");
         Assert.Equal(HttpStatusCode.OK, notifsRes.StatusCode);
         var notifsJson = await notifsRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
         Assert.True(notifsJson.GetProperty("unreadCount").GetInt32() >= 1);
+
+        // Register & delete FCM device token
+        Assert.Equal(HttpStatusCode.NoContent, (await patientClient.PostAsJsonAsync("/api/notifications/device-tokens", new { fcmToken = "fcm_test_token_123", platform = "Android" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await patientClient.DeleteAsync("/api/notifications/device-tokens/fcm_test_token_123")).StatusCode);
 
         // 7. Chat between Patient and Doctor
         var convRes = await patientClient.PostAsync($"/api/chats/with/{doctorId}", null);
@@ -171,17 +274,17 @@ public sealed class EndToEndFlowTests(MsmoWebAppFactory factory) : IClassFixture
         Assert.Contains("إيميل", faqsText);
         Assert.Contains("10 دقائق", faqsText);
 
-        // 9. Translation Proxy (text-to-sign) & History
-        var transRes = await patientClient.PostAsJsonAsync("/api/translations/text-to-sign", new
-        {
-            text = "السلام عليكم"
-        });
+        // 9. Translation Proxy (text-to-sign + sign-to-text) & History
+        var transRes = await patientClient.PostAsJsonAsync("/api/translations/text-to-sign", new { text = "السلام عليكم" });
         Assert.Equal(HttpStatusCode.OK, transRes.StatusCode);
+        var signToTextRes = await patientClient.PostAsJsonAsync("/api/translations/sign-to-text", new { landmarksJson = "[[0.1,0.2]]" });
+        Assert.Equal(HttpStatusCode.OK, signToTextRes.StatusCode);
+
         var historyRes = await patientClient.GetAsync("/api/translations/history");
         Assert.Equal(HttpStatusCode.OK, historyRes.StatusCode);
-        Assert.Equal(1, (await historyRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts)).GetProperty("total").GetInt32());
+        Assert.Equal(2, (await historyRes.Content.ReadFromJsonAsync<JsonElement>(JsonOpts)).GetProperty("total").GetInt32());
 
-        // 10. Preferences update
+        // 10. Preferences & Avatar Upload & Empty-body Logout
         var prefRes = await patientClient.PatchAsJsonAsync("/api/profile/preferences", new
         {
             language = "en",
@@ -193,6 +296,52 @@ public sealed class EndToEndFlowTests(MsmoWebAppFactory factory) : IClassFixture
         Assert.Equal("en", prefJson.GetProperty("language").GetString());
         Assert.False(prefJson.GetProperty("notificationsEnabled").GetBoolean());
         Assert.True(prefJson.GetProperty("darkMode").GetBoolean());
+
+        using var avatarForm = new MultipartFormDataContent();
+        var fileBytes = new ByteArrayContent([1, 2, 3, 4]);
+        fileBytes.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        avatarForm.Add(fileBytes, "file", "avatar.png");
+        Assert.Equal(HttpStatusCode.OK, (await patientClient.PostAsync("/api/media/avatar", avatarForm)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await patientClient.PostAsync("/api/auth/logout", null)).StatusCode);
         Assert.NotEqual(Guid.Empty, patientId);
+    }
+
+    private async Task<(string Token, Guid UserId)> RegisterAndVerifyPatientAsync(HttpClient client, string email, string name)
+    {
+        var reg = await client.PostAsJsonAsync("/api/auth/register/patient", new
+        {
+            fullName = name,
+            email,
+            password = "Password123!"
+        });
+        Assert.Equal(HttpStatusCode.Accepted, reg.StatusCode);
+        var otp = factory.EmailCapture.GetLastOtpFor(email);
+        var ver = await client.PostAsJsonAsync("/api/auth/otp/verify", new { email, code = otp, purpose = "EmailVerification" });
+        Assert.Equal(HttpStatusCode.OK, ver.StatusCode);
+        var json = await ver.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        return (json.GetProperty("accessToken").GetString()!, json.GetProperty("user").GetProperty("id").GetGuid());
+    }
+
+    private async Task<(string Token, Guid UserId)> RegisterAndVerifyDoctorAsync(HttpClient client, string email, string name)
+    {
+        var reg = await client.PostAsJsonAsync("/api/auth/register/doctor", new
+        {
+            fullName = name,
+            email,
+            password = "Password123!",
+            specialty = "استشاري أمراض التخاطب",
+            title = "Consultant",
+            clinicAddress = "المنصورة، ميدان المحطة",
+            clinicHoursSummary = "السبت للخميس ٤ إلى ٩ م",
+            clinicPhone = "01114565288",
+            consultationFee = 430m
+        });
+        Assert.Equal(HttpStatusCode.Accepted, reg.StatusCode);
+        var otp = factory.EmailCapture.GetLastOtpFor(email);
+        var ver = await client.PostAsJsonAsync("/api/auth/otp/verify", new { email, code = otp, purpose = "EmailVerification" });
+        Assert.Equal(HttpStatusCode.OK, ver.StatusCode);
+        var json = await ver.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        return (json.GetProperty("accessToken").GetString()!, json.GetProperty("user").GetProperty("id").GetGuid());
     }
 }

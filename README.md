@@ -30,11 +30,15 @@ Arabic Sign-Language & Speech Therapy Platform Backend built with **.NET 11 (`ne
    - `Cloudinary:CloudName`, `ApiKey`, `ApiSecret` (optional in Dev)
    - `AiService:BaseUrl`, `ApiKey` (optional in Dev — returns mock Arabic responses when empty)
 
-3. **Run the API**:
+3. **Run the API (PostgreSQL or zero-Docker InMemory)**:
    ```powershell
+   # With PostgreSQL (after docker compose up -d):
    dotnet run --project src/Msmo.Api
+
+   # Or quick preview without Docker (InMemory DB + seeded Dictionary & FAQs):
+   dotnet run --project src/Msmo.Api --launch-profile InMemory
    ```
-   Open Scalar API docs in Development at `/scalar/v1` or see [docs/API.md](docs/API.md) for the full endpoint & SignalR reference.
+   Open **Scalar API UI** at `http://localhost:5080/scalar/v1` — or see [docs/API.md](docs/API.md) and [docs/ARCHITECTURE_ANALYSIS.md](docs/ARCHITECTURE_ANALYSIS.md).
 
 4. **Run Unit & Integration Tests**:
    ```powershell

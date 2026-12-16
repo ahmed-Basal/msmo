@@ -108,6 +108,9 @@ public static class ChatEndpoints
         if (otherUser is null)
             return Error.NotFound("USER_NOT_FOUND", "المستخدم غير موجود.").ToProblem();
 
+        if (string.Equals(otherUser.Role, currentUser.Role, StringComparison.OrdinalIgnoreCase))
+            return Error.Validation("INVALID_PEER_ROLE", "المحادثة مسموحة فقط بين مريض ودكتور.").ToProblem();
+
         var (patientId, doctorId) = currentUser.Role == AppRoles.Patient
             ? (currentUser.UserId, otherUserId)
             : (otherUserId, currentUser.UserId);

@@ -19,7 +19,7 @@ public static class LogoutEndpoint
     }
 
     private static async Task<IResult> HandleAsync(
-        LogoutRequest? request,
+        [Microsoft.AspNetCore.Mvc.FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] LogoutRequest? request,
         ICurrentUser currentUser,
         IdentityDbContext db,
         JwtTokenService jwtService,
